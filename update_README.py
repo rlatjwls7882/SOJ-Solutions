@@ -18,7 +18,7 @@ SOJ_API_BASE = os.getenv("SOJ_API_BASE", f"{SOJ_BASE_URL}/api").rstrip("/")
 REQUEST_TIMEOUT = 30
 REQUEST_RETRIES = 5
 REQUEST_BACKOFF_SECONDS = 2
-PAGE_SIZE = 100
+PAGE_SIZE = 500
 
 FAIL_ON_API_ERROR = os.getenv("FAIL_ON_API_ERROR", "false").lower() in {
     "1",
@@ -139,30 +139,11 @@ def problem_id(problem):
 def fetch_problems():
     problems = []
     page = 0
-    after = None
 
     while True:
-        params = {"size": PAGE_SIZE}
-        if after is not None:
-            params["after"] = after
-        elif page:
-            params["page"] = page
-        data = request_json("/problems", params)
-        items = extract_items(data, "problems")
-        if not items:
-            raise SojApiError("Empty or malformed SOJ problem page")
-        problems.extend(items)
+        data = request_json("/problems", {"page": page, "size": PAGE_SIZE})
+        problems.extend(extract_items(data, "problems"))
 
-        if isinstance(data, dict) and "hasMore" in data:
-            if data["hasMore"] is False:
-                break
-            cursor = data.get("nextCursor")
-            if data["hasMore"] is not True or type(cursor) is not int or cursor <= (after or 0):
-                raise SojApiError("Missing or non-advancing SOJ cursor")
-            after = cursor
-            continue
-        if after is not None:
-            raise SojApiError("Missing hasMore on SOJ cursor page")
         if not has_next_page(data, page):
             break
 
@@ -183,9 +164,7 @@ def scan_solutions():
     solutions = {}
     invalid_entries = []
 
-    # Older submissions are under src/, newer numbered files may be at the root.
-    root_files = [path for path in SOLUTION_ROOT.parent.iterdir() if SOLUTION_RE.fullmatch(path.name)]
-    for path in [*SOLUTION_ROOT.iterdir(), *root_files]:
+    for path in SOLUTION_ROOT.iterdir():
         if path.name.startswith("."):
             continue
 
@@ -200,10 +179,7 @@ def scan_solutions():
 
         pid = int(match.group("problem_id"))
         extension = match.group("extension").lower()
-        files = solutions.setdefault(pid, {})
-        if extension in files:
-            raise RuntimeError(f"Duplicate solution: {files[extension]} and {path}")
-        files[extension] = path
+        solutions.setdefault(pid, {})[extension] = path
 
     if invalid_entries:
         entries = "\n".join(f"  - {entry}" for entry in sorted(invalid_entries))
